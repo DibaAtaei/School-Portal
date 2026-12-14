@@ -37,10 +37,11 @@ class Student(models.Model):
 
 class Course(models.Model):
     course_name = models.CharField(max_length=100, unique=True)
-    Teacher = models.ForeignKey(Profile ,
-                                related_name='Course',
+    teacher = models.ForeignKey(Profile ,
+                                related_name='course',
                                 on_delete=models.PROTECT,
-                                limit_choices_to={'role':'teacher'})
+                                limit_choices_to={'role':'teacher'} ,
+                                null=True , blank=True )
     students = models.ManyToManyField(Student, through='Enrollment', related_name='courses')
     def __str__(self) :
         return f"{self.course_name}"
@@ -52,7 +53,7 @@ class Enrollment(models.Model):
                                on_delete=models.CASCADE , related_name='enrollment')
     enrollment_at = models.DateField(auto_now_add=True)
     def __str__(self):
-        user = getattr(self.student,'user',None)
+
         return f"{self.student.profile.user} , {self.course.course_name}"
 
     class Meta:
@@ -78,3 +79,4 @@ class Grade(models.Model):
 
   def __str__(self):
       return f"{self.student} , {self.exam} , {self.score}"
+
