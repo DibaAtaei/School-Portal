@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>School Portal</title>
+<style>
+:root{--bg:#eceff5;--ink:#14213d;--mut:#5a657a;--line:#d2d8e3;--card:#fff;--acc:#2f5bd0;--accd:#1f3f9e;--ok:#17653f;--bad:#b3261e}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+h1,h2{font-family:Georgia,"Times New Roman",serif;margin:0;font-weight:700}
+h2{font-size:1.4rem;margin-bottom:12px}
+button{font:inherit;cursor:pointer;border:0;border-radius:6px;padding:8px 14px;background:var(--acc);color:#fff}
+button:hover{background:var(--accd)}
+button.ghost{background:transparent;color:var(--bad);border:1px solid var(--line);padding:4px 10px}
+button.ghost:hover{background:#fbeceb}
+input,select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);width:100%}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+label{display:flex;flex-direction:column;gap:4px;font-size:.88rem;color:var(--mut)}
+header{background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:12px 24px;gap:12px;flex-wrap:wrap}
+header h1{font-size:1.3rem}
+header .who{font-size:.9rem;display:flex;align-items:center;gap:12px}
+header .who button{background:#ffffff1f}
+nav{display:flex;gap:4px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{background:none;color:var(--mut);border-radius:0;padding:12px 14px;border-bottom:3px solid transparent;white-space:nowrap}
+nav button.on{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
+nav button:hover{background:#f4f6fb}
+main{max-width:980px;margin:24px auto;padding:0 16px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:18px;margin-bottom:18px}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-weight:600;font-size:.88rem}
+td.r{text-align:right}
+.row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.row label{flex:1;min-width:150px}
+.tag{color:var(--ok);font-weight:600}
+.empty{color:var(--mut);padding:10px 0}
+.auth{max-width:400px;margin:56px auto}
+.auth form{display:grid;gap:12px}
+.auth p{color:var(--mut);margin:14px 0 0}
+.auth a{color:var(--acc);cursor:pointer}
+#msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);padding:10px 16px;border-radius:6px;color:#fff;max-width:90vw;display:none}
+#msg.ok{background:var(--ok)}#msg.bad{background:var(--bad)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="msg" role="status"></div>
+<script>
+const API = 'http://127.0.0.1:8000';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const L = d => (d && d.results) ? d.results : (d || []);
+const S = {me: null, tab: 'courses', courses: new Map()};
+const tok = () => ({a: localStorage.getItem('access'), r: localStorage.getItem('refresh')});
+
+let timer;
+function say(text, bad) {
+  const m = $('#msg'); m.textContent = text; m.className = bad ? 'bad' : 'ok'; m.style.display = 'block';
+  clearTimeout(timer); timer = setTimeout(() => m.style.display = 'none', 4000);
+}
+
+function errText(d) {
+  if (!d) return 'Something went wrong.';
+  if (d.detail) return d.detail;
+  return Object.entries(d).map(([k, v]) => k + ': ' + (Array.isArray(v) ? v.join(' ') : v)).join(' | ');
+}
+
+async function api(path, method = 'GET', body) {
+  const send = () => fetch(API + path, {
+    method,
+    headers: {'Content-Type': 'application/json', ...(tok().a ? {Authorization: 'Bearer ' + tok().a} : {})},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let r = await send();
+  if (r.status === 401 && tok().r && !path.startsWith('/api/token/')) {
+    const rr = await fetch(API + '/api/token/refresh/', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({refresh: tok().r})
+    });
+    if (!rr.ok) { logout(); throw new Error('Session expired. Please sign in again.'); }
+    localStorage.setItem('access', (await rr.json()).access);
+    r = await send();
+  }
+  const data = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) throw new Error(r.status === 403 ? 'You do not have permission to do this.' : errText(data));
+  return data;
+}
+
+function logout() {
+  localStorage.removeItem('access'); localStorage.removeItem('refresh');
+  S.me = null; authView('login');
+}
+
+/* ---------- sign in / register ---------- */
+function authView(mode) {
+  const reg = mode === 'register';
+  $('#app').innerHTML = `<div class="auth panel">
+    <h1>${reg ? 'Create a student account' : 'Sign in to School Portal'}</h1>
+    <form id="auth" style="margin-top:16px">
+      <label>Username<input name="username" required autocomplete="username"></label>
+      <label>Password<input name="password" type="password" required minlength="8" autocomplete="${reg ? 'new-password' : 'current-password'}"></label>
+      ${reg ? `<div class="row"><label>First name<input name="first_name"></label><label>Last name<input name="last_name"></label></div>
+      <label>Student number (up to 10 characters)<input name="student_number" maxlength="10" required></label>
+      <label>Birth date (optional)<input name="birth_date" type="date"></label>` : ''}
+      <button>${reg ? 'Create account' : 'Sign in'}</button>
+    </form>
+    <p>${reg ? 'Already have an account? <a id="sw">Sign in</a>' : 'New student? <a id="sw">Create an account</a>'}</p>
+  </div>`;
+  $('#sw').onclick = () => authView(reg ? 'login' : 'register');
+  $('#auth').onsubmit = async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target));
+    if (!d.birth_date) delete d.birth_date;
+    try {
+      if (reg) await api('/api/register/', 'POST', d);
+      const t = await api('/api/token/', 'POST', {username: d.username, password: d.password});
+      localStorage.setItem('access', t.access); localStorage.setItem('refresh', t.refresh);
+      boot();
+    } catch (err) { say(err.message, true); }
+  };
+}
+
+/* ---------- shell ---------- */
+function tabsFor(role) {
+  const t = [['courses', 'Courses'], ['enrollments', role === 'student' ? 'My enrollments' : 'Enrollments'],
+             ['exams', 'Exams'], ['grades', role === 'student' ? 'My grades' : 'Grades']];
+  if (role === 'principal') t.push(['staff', 'Add staff']);
+  return t;
+}
+
+function shell() {
+  const m = S.me;
+  $('#app').innerHTML = `<header><h1>School Portal</h1>
+    <div class="who"><span>${esc(m.first_name || m.username)} (${esc(m.role)})</span><button id="out">Sign out</button></div></header>
+    <nav>${tabsFor(m.role).map(([k, n]) => `<button data-tab="${k}">${n}</button>`).join('')}</nav>
+    <main id="view"></main>`;
+  $('#out').onclick = logout;
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; go(); });
+}
+
+async function go() {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  try { await views[S.tab](); }
+  catch (e) { $('#view').innerHTML = `<div class="panel empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- helpers ---------- */
+const btn = (act, id, label, cls = '') => `<button class="${cls}" data-act="${act}" data-id="${id}">${label}</button>`;
+const table = (heads, rows) => rows.length
+  ? `<div class="wrap"><table><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map((c, i) => `<td class="${i === r.length - 1 && heads[i] === '' ? 'r' : ''}">${c}</td>`).join('')}</tr>`).join('')}</table></div>`
+  : '<div class="empty">Nothing here yet.</div>';
+const opts = (items, val, label) => items.map(i => `<option value="${val(i)}">${esc(label(i))}</option>`).join('');
+const render = (title, ...parts) => $('#view').innerHTML = `<h2>${title}</h2>` + parts.map(p => p && `<div class="panel">${p}</div>`).join('');
+const isStaff = () => S.me.role !== 'student';
+const owns = cid => S.me.role === 'principal' || (S.me.role === 'teacher' && S.courses.get(cid) === S.me.profile_id);
+async function loadCourses() {
+  const cs = L(await api('/api/courses/'));
+  S.courses = new Map(cs.map(c => [c.id, c.teacher]));
+  return cs;
+}
+
+/* ---------- views ---------- */
+const views = {
+  async courses() {
+    const m = S.me, cs = await loadCourses();
+    const mine = m.role === 'student' ? new Set(L(await api('/api/enrollments/')).map(e => e.course)) : null;
+    const rows = cs.map(c => [esc(c.course_name), esc(c.teacher_name),
+      m.role === 'student' ? (mine.has(c.id) ? '<span class="tag">Enrolled</span>' : btn('enroll', c.id, 'Enroll'))
+                           : (owns(c.id) ? btn('del-course', c.id, 'Delete', 'ghost') : '')]);
+    const form = !isStaff() ? '' : `<form class="row" data-f="course">
+      <label>Course name<input name="course_name" required></label>
+      ${m.role === 'principal' ? '<label>Teacher profile ID<input name="teacher" type="number" min="1" required></label>' : ''}
+      <button>Add course</button></form>`;
+    render('Courses', table(['Course', 'Teacher', ''], rows), form);
+  },
+
+  async enrollments() {
+    const es = L(await api('/api/enrollments/'));
+    const rows = es.map(e => [esc(e.student_name), esc(e.course_name), esc(e.enrollment_at),
+      isStaff() ? btn('del-enrollment', e.id, 'Remove', 'ghost') : '']);
+    render(S.me.role === 'student' ? 'My enrollments' : 'Enrollments', table(['Student', 'Course', 'Date', ''], rows));
+  },
+
+  async exams() {
+    const cs = isStaff() ? await loadCourses() : [];
+    const xs = L(await api('/api/exams/'));
+    const rows = xs.map(x => [esc(x.course_name), esc(x.title), esc(x.date),
+      isStaff() && owns(x.course) ? btn('del-exam', x.id, 'Delete', 'ghost') : '']);
+    const mine = cs.filter(c => owns(c.id));
+    const form = !isStaff() ? '' : mine.length ? `<form class="row" data-f="exam">
+      <label>Course<select name="course">${opts(mine, c => c.id, c => c.course_name)}</select></label>
+      <label>Title<input name="title" required></label>
+      <label>Date<input name="date" type="date" required></label>
+      <button>Add exam</button></form>` : '<div class="empty">You need a course before you can add exams.</div>';
+    render('Exams', table(['Course', 'Exam', 'Date', ''], rows), form);
+  },
+
+  async grades() {
+    const staff = isStaff();
+    if (staff) await loadCourses();
+    const gs = L(await api('/api/grades/'));
+    const xs = staff ? L(await api('/api/exams/')) : [];
+    const examCourse = new Map(xs.map(x => [x.id, x.course]));
+    const rows = gs.map(g => [esc(g.student_name), esc(g.course_name), esc(g.exam_title), esc(g.score),
+      staff && owns(examCourse.get(g.exam)) ? btn('del-grade', g.id, 'Delete', 'ghost') : '']);
+    let form = '';
+    if (staff) {
+      const ss = L(await api('/api/students/')), mine = xs.filter(x => owns(x.course));
+      form = mine.length && ss.length ? `<form class="row" data-f="grade">
+        <label>Exam<select name="exam">${opts(mine, x => x.id, x => x.course_name + ' – ' + x.title)}</select></label>
+        <label>Student<select name="student">${opts(ss, s => s.id, s => s.full_name + ' (' + s.student_number + ')')}</select></label>
+        <label>Score (0–20)<input name="score" type="number" min="0" max="20" step="0.25" required></label>
+        <button>Save grade</button></form>` : '<div class="empty">Add an exam and make sure students exist before entering grades.</div>';
+    }
+    render(S.me.role === 'student' ? 'My grades' : 'Grades', table(['Student', 'Course', 'Exam', 'Score', ''], rows), form);
+  },
+
+  async staff() {
+    render('Add staff', `<form class="row" data-f="staff">
+      <label>Username<input name="username" required></label>
+      <label>Password (8+ characters)<input name="password" type="password" minlength="8" required></label>
+      <label>First name<input name="first_name"></label>
+      <label>Last name<input name="last_name"></label>
+      <label>Role<select name="role"><option value="teacher">Teacher</option><option value="principal">Principal</option></select></label>
+      <button>Create account</button></form>`);
+  }
+};
+
+/* ---------- actions and forms ---------- */
+const del = (path, what) => async id => {
+  if (!confirm('Delete this ' + what + '?')) return;
+  await api(`${path}${id}/`, 'DELETE'); say('Deleted.');
+};
+const acts = {
+  enroll: async id => { await api('/api/enrollments/', 'POST', {course: +id}); say('You are enrolled.'); },
+  'del-course': del('/api/courses/', 'course'),
+  'del-enrollment': del('/api/enrollments/', 'enrollment'),
+  'del-exam': del('/api/exams/', 'exam'),
+  'del-grade': del('/api/grades/', 'grade')
+};
+const forms = {
+  course: async d => { await api('/api/courses/', 'POST', {course_name: d.course_name, teacher: +(d.teacher || S.me.profile_id)}); say('Course added.'); },
+  exam: async d => { await api('/api/exams/', 'POST', {course: +d.course, title: d.title, date: d.date}); say('Exam added.'); },
+  grade: async d => { await api('/api/grades/', 'POST', {exam: +d.exam, student: +d.student, score: +d.score}); say('Grade saved.'); },
+  staff: async d => { await api('/api/staff/', 'POST', d); say('Account created for ' + d.username + '.'); }
+};
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  try { await acts[b.dataset.act](b.dataset.id); go(); } catch (err) { say(err.message, true); }
+});
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('[data-f]');
+  if (!f) return;
+  e.preventDefault();
+  try { await forms[f.dataset.f](Object.fromEntries(new FormData(f))); go(); } catch (err) { say(err.message, true); }
+});
+
+/* ---------- start ---------- */
+async function boot() {
+  if (!tok().a) return authView('login');
+  try { S.me = await api('/api/me/'); S.tab = 'courses'; shell(); go(); }
+  catch (e) { logout(); }
+}
+boot();
+</script>
+</body>
+</html>

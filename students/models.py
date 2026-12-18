@@ -40,8 +40,7 @@ class Course(models.Model):
     teacher = models.ForeignKey(Profile ,
                                 related_name='course',
                                 on_delete=models.PROTECT,
-                                limit_choices_to={'role':'teacher'} ,
-                                null=True , blank=True )
+                                limit_choices_to={'role':'teacher'})
     students = models.ManyToManyField(Student, through='Enrollment', related_name='courses')
     def __str__(self) :
         return f"{self.course_name}"
@@ -60,6 +59,7 @@ class Enrollment(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['student', 'course'], name='unique_enrollment')
         ]
+
 class Exam(models.Model):
     course = models.ForeignKey(Course , on_delete=models.CASCADE , related_name='exams')
     title = models.CharField(max_length=100)
